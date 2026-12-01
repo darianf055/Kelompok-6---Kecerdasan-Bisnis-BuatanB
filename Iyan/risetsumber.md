@@ -2,14 +2,6 @@
 
 Topik: gabungan masalah #5 (jadwal organisasi bentrok dengan kuliah), #6 (sulit memulai tugas besar/skripsi), dan #7 (menunda). Fokus utama #6.
 
-Diverifikasi ke halaman sumber pada 30 November 2026.
-
-## Cara membaca file ini
-
-- **Terverifikasi**: judul, penulis, tahun, dan klaim utama dicek ke halaman sumber. Naskah penuh belum dibaca seluruhnya.
-- **Terverifikasi sebagian** dan **Belum terbaca**: ada data yang kosong atau halaman gagal dibuka. Cek sebelum dikutip.
-- Kolom Catatan memuat kelemahan sumber. Angka yang dikutip dari studi lain bukan temuan sumber itu sendiri.
-
 ## Tema A. Prokrastinasi dan penyelesaian skripsi
 
 **1. Prokrastinasi Akademik pada Mahasiswa Tingkat Akhir yang Menyusun Skripsi**
