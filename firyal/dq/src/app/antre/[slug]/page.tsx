@@ -14,7 +14,7 @@ import {
 } from "@/components/ui";
 import { errorMessage, getSupabase } from "@/lib/supabase";
 import { formatMinutes, todayJakarta, type ShopPublic } from "@/lib/types";
-import { saveTicket } from "@/lib/ticket-storage";
+import { getDeviceId, saveTicket } from "@/lib/ticket-storage";
 import { useSavedTicket } from "@/lib/browser-hooks";
 
 const REFRESH_MS = 10_000;
@@ -39,15 +39,33 @@ function TakeTicket() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const savedTicket = useSavedTicket(slug);
-  // Hanya tampilkan "kamu sudah punya nomor" kalau tiketnya masih menunggu / sedang dilayani.
-  const [existingTicket, setExistingTicket] = useState<string | null>(null);
+  const [redirecting, setRedirecting] = useState(false);
 
-  const load = useCallback(async () => {
+  // Kalau perangkat ini masih punya nomor aktif (menunggu / sedang dilayani) di toko ini,
+  // langsung arahkan ke halaman tiketnya — satu perangkat hanya boleh satu nomor.
+  const findActiveTicket = useCallback(async (): Promise<string | null> => {
     const supabase = getSupabase();
     if (savedTicket) {
       const { data: t } = await supabase.rpc("get_ticket_status", { p_ticket_id: savedTicket });
       const status = (t as { status: string }[] | null)?.[0]?.status;
-      setExistingTicket(status === "waiting" || status === "serving" ? savedTicket : null);
+      if (status === "waiting" || status === "serving") return savedTicket;
+    }
+    const device = getDeviceId();
+    if (device) {
+      const { data } = await supabase.rpc("find_active_ticket", { p_slug: slug, p_device: device });
+      if (data) return data as string;
+    }
+    return null;
+  }, [slug, savedTicket]);
+
+  const load = useCallback(async () => {
+    const supabase = getSupabase();
+    const active = await findActiveTicket();
+    if (active) {
+      setRedirecting(true);
+      saveTicket(slug, active, todayJakarta());
+      router.replace(`/tiket/${active}`);
+      return;
     }
     const { data, error } = await supabase.rpc("get_shop_public", { p_slug: slug });
     if (error) {
@@ -58,7 +76,7 @@ function TakeTicket() {
       setShop(data[0] as ShopPublic);
     }
     setLoading(false);
-  }, [slug, savedTicket]);
+  }, [slug, findActiveTicket, router]);
 
   useEffect(() => {
     // load() hanya mengubah state setelah data dari server tiba (asinkron).
@@ -75,6 +93,7 @@ function TakeTicket() {
     const { data, error } = await getSupabase().rpc("take_ticket", {
       p_slug: slug,
       p_name: name.trim(),
+      p_device: getDeviceId(),
     });
     if (error) {
       setError(errorMessage(error));
@@ -86,7 +105,7 @@ function TakeTicket() {
     router.push(`/tiket/${id}`);
   }
 
-  if (loading) return <Spinner />;
+  if (loading || redirecting) return <Spinner />;
 
   if (notFound) {
     return (
@@ -131,17 +150,6 @@ function TakeTicket() {
         Kalau ambil nomor sekarang, perkiraan dipanggil:{" "}
         <strong className="text-foreground">{formatMinutes(shop.estimated_wait_minutes)}</strong>
       </p>
-
-      {existingTicket && (
-        <div className="mt-5">
-          <Alert tone="info">
-            Kamu sudah punya nomor antrean hari ini.{" "}
-            <Link href={`/tiket/${existingTicket}`} className="font-semibold underline">
-              Lihat tiket saya
-            </Link>
-          </Alert>
-        </div>
-      )}
 
       <Card className="mt-5">
         {shop.is_open ? (

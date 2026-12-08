@@ -31,3 +31,22 @@ export function clearTicket(slug: string) {
     /* abaikan */
   }
 }
+
+const DEVICE_KEY = "dq_device_id";
+
+/**
+ * Penanda acak untuk perangkat/browser ini. Dipakai server supaya satu HP
+ * hanya bisa memegang satu nomor aktif per toko. Null kalau penyimpanan diblokir.
+ */
+export function getDeviceId(): string | null {
+  try {
+    let id = localStorage.getItem(DEVICE_KEY);
+    if (!id) {
+      id = crypto.randomUUID();
+      localStorage.setItem(DEVICE_KEY, id);
+    }
+    return id;
+  } catch {
+    return null;
+  }
+}

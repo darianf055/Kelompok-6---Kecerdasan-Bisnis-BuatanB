@@ -36,6 +36,12 @@ create table if not exists public.queue_entries (
 
 create index if not exists queue_shop_date_idx on public.queue_entries (shop_id, queue_date, status);
 
+-- Penanda perangkat pelanggan (acak, disimpan di browser), supaya satu HP
+-- hanya bisa memegang satu nomor aktif per toko per hari.
+alter table public.queue_entries add column if not exists device_id text
+  check (device_id is null or char_length(device_id) between 8 and 64);
+create index if not exists queue_device_idx on public.queue_entries (shop_id, queue_date, device_id);
+
 -- ---------- Row Level Security ----------
 alter table public.shops         enable row level security;
 alter table public.queue_entries enable row level security;
@@ -93,7 +99,10 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- ---------- Fungsi publik: ambil nomor antrean ----------
-create or replace function public.take_ticket(p_slug text, p_name text)
+-- Versi lama (2 argumen) dihapus; versi baru menerima penanda perangkat.
+drop function if exists public.take_ticket(text, text);
+
+create or replace function public.take_ticket(p_slug text, p_name text, p_device text default null)
 returns uuid
 language plpgsql volatile security definer set search_path = public as $$
 declare
@@ -102,6 +111,7 @@ declare
   v_number int;
   v_id     uuid;
   v_name   text := btrim(coalesce(p_name, ''));
+  v_device text := nullif(btrim(coalesce(p_device, '')), '');
 begin
   if char_length(v_name) < 1 or char_length(v_name) > 40 then
     raise exception 'Nama harus 1–40 karakter';
@@ -110,17 +120,38 @@ begin
   -- Kunci baris toko supaya dua pelanggan tidak mendapat nomor yang sama.
   select * into v_shop from shops where slug = p_slug for update;
   if not found then raise exception 'Toko tidak ditemukan'; end if;
+
+  -- Satu perangkat hanya boleh punya satu nomor aktif: kembalikan nomor yang sudah ada.
+  if v_device is not null then
+    select id into v_id from queue_entries
+    where shop_id = v_shop.id and queue_date = v_today and device_id = v_device
+      and status in ('waiting', 'serving')
+    order by number limit 1;
+    if v_id is not null then return v_id; end if;
+  end if;
+
   if not v_shop.is_open then raise exception 'Antrean sedang ditutup'; end if;
 
   select coalesce(max(number), 0) + 1 into v_number
   from queue_entries where shop_id = v_shop.id and queue_date = v_today;
 
-  insert into queue_entries (shop_id, queue_date, number, customer_name)
-  values (v_shop.id, v_today, v_number, v_name)
+  insert into queue_entries (shop_id, queue_date, number, customer_name, device_id)
+  values (v_shop.id, v_today, v_number, v_name, v_device)
   returning id into v_id;
 
   return v_id;
 end;
+$$;
+
+-- ---------- Fungsi publik: cari nomor aktif milik perangkat ini ----------
+create or replace function public.find_active_ticket(p_slug text, p_device text)
+returns uuid
+language sql stable security definer set search_path = public as $$
+  select e.id from queue_entries e join shops s on s.id = e.shop_id
+  where s.slug = p_slug and e.device_id = p_device
+    and e.queue_date = (now() at time zone 'Asia/Jakarta')::date
+    and e.status in ('waiting', 'serving')
+  order by e.number limit 1;
 $$;
 
 -- ---------- Fungsi publik: status tiket ----------
@@ -186,13 +217,15 @@ $$;
 
 -- ---------- Hak akses fungsi ----------
 revoke all on function public.get_shop_public(text)      from public;
-revoke all on function public.take_ticket(text, text)    from public;
+revoke all on function public.take_ticket(text, text, text) from public;
+revoke all on function public.find_active_ticket(text, text) from public;
 revoke all on function public.get_ticket_status(uuid)    from public;
 revoke all on function public.cancel_ticket(uuid)        from public;
 revoke all on function public.call_next(uuid)            from public;
 
 grant execute on function public.get_shop_public(text)   to anon, authenticated;
-grant execute on function public.take_ticket(text, text) to anon, authenticated;
+grant execute on function public.take_ticket(text, text, text) to anon, authenticated;
+grant execute on function public.find_active_ticket(text, text) to anon, authenticated;
 grant execute on function public.get_ticket_status(uuid) to anon, authenticated;
 grant execute on function public.cancel_ticket(uuid)     to anon, authenticated;
 grant execute on function public.call_next(uuid)         to authenticated;
